@@ -1,0 +1,25 @@
+[package]
+name = "gemini-desktop-acp"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight native Rust ACP (Agent Client Protocol) server for Google Gemini Desktop (macOS native AX + zero-inbound-port S3/R2 bucket relay for Linux/remote clients)"
+license = "MIT"
+repository = "https://github.com/AlexKaiqi/gemini-desktop-acp"
+readme = "README.md"
+keywords = ["acp", "gemini", "agent-client-protocol", "macos", "r2"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+hmac = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "2", default-features = false, features = ["tls", "native-certs"] }
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
