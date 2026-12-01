@@ -3,7 +3,9 @@
 //! Uses direct FFI bindings to `ApplicationServices.framework` and `CoreFoundation.framework`
 //! with RAII `CfRef` guards—zero Python, zero Node, zero external helper daemons.
 
-use crate::compat::{AxProbeReport, CompatBaseline, SelectorProbe};
+use crate::compat::{AxProbeReport, CompatBaseline};
+#[cfg(target_os = "macos")]
+use crate::compat::SelectorProbe;
 use crate::protocol::{
     ConversationItem, DeltaCallback, DesktopBackend, HealthReport, StatusCallback, TurnOutcome,
     TurnRequest,
