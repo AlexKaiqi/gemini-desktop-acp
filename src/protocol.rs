@@ -45,6 +45,10 @@ pub struct HealthReport {
     pub ax_trusted: bool,
     pub gemini_running: bool,
     pub gemini_version: Option<String>,
+    #[serde(default)]
+    pub tested_version: String,
+    #[serde(default)]
+    pub version_drift: bool,
     pub window_title: Option<String>,
     pub worker_hostname: Option<String>,
     pub worker_last_seen: Option<String>,
@@ -127,6 +131,10 @@ pub struct WorkerHeartbeat {
     pub ax_trusted: bool,
     pub gemini_running: bool,
     pub gemini_version: Option<String>,
+    #[serde(default)]
+    pub tested_version: String,
+    #[serde(default)]
+    pub version_drift: bool,
     pub window_title: Option<String>,
     pub busy: bool,
     pub active_task_id: Option<String>,

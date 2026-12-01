@@ -131,7 +131,10 @@ Restart T3 Code and choose **Gemini Desktop** in the model picker:
 ## Diagnostics CLI
 
 ```bash
-gemini-desktop-acp doctor [--json]               # Health check
+gemini-desktop-acp --version                     # Binary & tested Gemini.app baseline version
+gemini-desktop-acp doctor [--json]               # Health check (includes version_drift)
+gemini-desktop-acp check-compat [--json]         # Compare upstream Homebrew Cask release vs baseline
+gemini-desktop-acp probe-ax [--json]             # Read-only check of macOS Gemini.app AX UI selectors
 gemini-desktop-acp chats [--json]                # List Gemini.app sidebar chats
 gemini-desktop-acp send "Explain active inference"  # One-shot CLI test
 gemini-desktop-acp dump-ax --depth 12            # Inspect Gemini.app AX tree (macOS)

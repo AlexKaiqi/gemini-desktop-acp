@@ -1,5 +1,6 @@
 //! Standard ACP v1 stdio JSON-RPC 2.0 server compatible with T3 Code, Zed, and JetBrains.
 
+use crate::compat::check_compatibility;
 use crate::protocol::{
     DesktopBackend, GeminiMode, TurnRequest, TurnStatus, MODEL_CHAT, MODEL_TASK,
 };
@@ -176,6 +177,7 @@ impl<W: Write + Send + 'static> AcpServer<W> {
                 "sessionUpdate": "available_commands_update",
                 "availableCommands": [
                     { "name": "health", "description": "Check Gemini.app and worker health status" },
+                    { "name": "compat", "description": "Check upstream Gemini Desktop release vs tested baseline" },
                     { "name": "chats", "description": "List conversations visible in Gemini.app sidebar" },
                     { "name": "bind", "description": "Bind this session to an existing Gemini.app conversation title", "input": { "hint": "<exact-title>" } },
                     { "name": "new-chat", "description": "Unbind current conversation; next prompt starts a fresh Gemini.app chat" }
@@ -674,7 +676,13 @@ fn handle_slash(
                     format!("- Mode: `{}` ({})", h.mode, backend.backend_label()),
                     format!("- Stage: `{}`", h.stage),
                     format!("- Accessibility trusted: `{}`", h.ax_trusted),
-                    format!("- Gemini.app running: `{}` (version: `{}`)", h.gemini_running, h.gemini_version.as_deref().unwrap_or("unknown")),
+                    format!(
+                        "- Gemini.app running: `{}` (version: `{}`, tested baseline: `{}`{})",
+                        h.gemini_running,
+                        h.gemini_version.as_deref().unwrap_or("unknown"),
+                        h.tested_version,
+                        if h.version_drift { ", VERSION DRIFT" } else { "" }
+                    ),
                     format!(
                         "- Session conversation: `{}`",
                         session.conversation_title.as_deref().unwrap_or("(new on first message)")
@@ -691,6 +699,27 @@ fn handle_slash(
             }
             Err(e) => Some(format!("Health check failed: {e}")),
         },
+        "/compat" => {
+            let installed = backend.health().ok().and_then(|h| h.gemini_version);
+            let rep = check_compatibility(installed);
+            Some(
+                [
+                    format!("**Gemini Desktop Compatibility**: `{}`", rep.status),
+                    format!("- Tested baseline: `{}`", rep.tested_version),
+                    format!(
+                        "- Installed version: `{}`",
+                        rep.installed_version.as_deref().unwrap_or("unknown")
+                    ),
+                    format!(
+                        "- Upstream latest: `{}`",
+                        rep.upstream_version.as_deref().unwrap_or("unreachable")
+                    ),
+                    format!("- Needs AX probe: `{}`", rep.needs_probe),
+                    format!("- Note: {}", rep.message),
+                ]
+                .join("\n"),
+            )
+        }
         "/chats" => match backend.list_conversations() {
             Ok(chats) => {
                 if chats.is_empty() {
@@ -761,6 +790,8 @@ mod tests {
                 ax_trusted: true,
                 gemini_running: true,
                 gemini_version: Some("1.150.3".to_string()),
+                tested_version: "1.150.3".to_string(),
+                version_drift: false,
                 window_title: Some("Demo".to_string()),
                 worker_hostname: Some("mac-mini".to_string()),
                 worker_last_seen: Some("2026-12-01T00:00:00Z".to_string()),

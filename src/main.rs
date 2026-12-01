@@ -2,6 +2,7 @@
 
 mod acp;
 mod bucket_client;
+mod compat;
 mod macos_ax;
 mod protocol;
 mod s3;
@@ -10,7 +11,8 @@ mod worker;
 
 use crate::acp::AcpServer;
 use crate::bucket_client::BucketBackend;
-use crate::macos_ax::{dump_ax_tree, LocalMacBackend};
+use crate::compat::{check_compatibility, CompatBaseline};
+use crate::macos_ax::{dump_ax_tree, probe_ax_selectors, LocalMacBackend};
 use crate::protocol::{DesktopBackend, GeminiMode, TurnRequest, MODEL_CHAT, MODEL_TASK};
 use crate::s3::{BucketConfig, S3Client};
 use crate::session::SessionStore;
@@ -34,9 +36,12 @@ USAGE:
   gemini-desktop-acp [acp] [OPTIONS]       Run ACP v1 stdio JSON-RPC server (default)
   gemini-desktop-acp worker [OPTIONS]      Run outbound-only macOS worker polling an S3/R2 bucket
   gemini-desktop-acp doctor [OPTIONS]      Check local Gemini.app or remote bucket worker health
+  gemini-desktop-acp check-compat [OPTS]   Compare upstream Gemini Desktop release vs tested baseline
+  gemini-desktop-acp probe-ax [--json]     Read-only check of Gemini.app macOS AX UI selectors
   gemini-desktop-acp chats [OPTIONS]       List conversations in Gemini.app
   gemini-desktop-acp send [OPTIONS] <MSG>  Send one prompt and stream reply to stdout
   gemini-desktop-acp dump-ax [--depth N]   Inspect macOS Gemini.app Accessibility tree
+  gemini-desktop-acp --version             Print binary and tested Gemini.app baseline version
 
 BACKEND OPTIONS:
   --backend <local|bucket>     Default: `local` on macOS, `bucket` on Linux
@@ -88,7 +93,20 @@ fn parse_args() -> Result<CliArgs, String> {
     if let Some(first) = raw.first() {
         if matches!(
             first.as_str(),
-            "acp" | "worker" | "doctor" | "chats" | "send" | "dump-ax" | "help" | "-h" | "--help"
+            "acp"
+                | "worker"
+                | "doctor"
+                | "check-compat"
+                | "probe-ax"
+                | "chats"
+                | "send"
+                | "dump-ax"
+                | "version"
+                | "-V"
+                | "--version"
+                | "help"
+                | "-h"
+                | "--help"
         ) {
             out.command = raw.remove(0);
         } else {
@@ -198,6 +216,66 @@ fn run() -> Result<(), String> {
         "help" | "-h" | "--help" => {
             print_help();
             Ok(())
+        }
+        "version" | "-V" | "--version" => {
+            let b = CompatBaseline::embedded();
+            println!(
+                "gemini-desktop-acp {} (tested Gemini.app {})",
+                env!("CARGO_PKG_VERSION"),
+                b.tested_gemini_version
+            );
+            Ok(())
+        }
+        "check-compat" => {
+            let installed = build_backend(&args)
+                .ok()
+                .and_then(|b| b.health().ok())
+                .and_then(|h| h.gemini_version);
+            let rep = check_compatibility(installed);
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "[{}] tested={} installed={} upstream={}",
+                    rep.status,
+                    rep.tested_version,
+                    rep.installed_version.as_deref().unwrap_or("unknown"),
+                    rep.upstream_version.as_deref().unwrap_or("unreachable")
+                );
+                println!("{}", rep.message);
+            }
+            Ok(())
+        }
+        "probe-ax" => {
+            let rep = probe_ax_selectors();
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "[{}] gemini={} tested={} drift={}",
+                    if rep.ok { "OK" } else { "FAILED" },
+                    rep.gemini_version.as_deref().unwrap_or("unknown"),
+                    rep.tested_version,
+                    rep.version_drift
+                );
+                for s in &rep.selectors {
+                    println!("  - {}: {}", s.name, if s.found { "FOUND" } else { "MISSING" });
+                }
+                if let Some(err) = &rep.error {
+                    println!("error: {err}");
+                }
+            }
+            if rep.ok {
+                Ok(())
+            } else {
+                Err(String::new())
+            }
         }
         "dump-ax" => {
             let tree = dump_ax_tree(args.depth.unwrap_or(14))?;

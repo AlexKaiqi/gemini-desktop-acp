@@ -3,6 +3,7 @@
 //! Uses direct FFI bindings to `ApplicationServices.framework` and `CoreFoundation.framework`
 //! with RAII `CfRef` guards—zero Python, zero Node, zero external helper daemons.
 
+use crate::compat::{AxProbeReport, CompatBaseline, SelectorProbe};
 use crate::protocol::{
     ConversationItem, DeltaCallback, DesktopBackend, HealthReport, StatusCallback, TurnOutcome,
     TurnRequest,
@@ -931,6 +932,141 @@ mod imp {
         Ok(lines.join("\n"))
     }
 
+    pub fn probe_ax_selectors() -> AxProbeReport {
+        let tested_version = CompatBaseline::embedded().tested_gemini_version;
+        let version = gemini_app_version();
+        let version_drift = version
+            .as_deref()
+            .map(|v| !tested_version.is_empty() && v != tested_version)
+            .unwrap_or(false);
+
+        if unsafe { !AXIsProcessTrusted() } {
+            return AxProbeReport {
+                ok: false,
+                gemini_version: version,
+                tested_version,
+                version_drift,
+                selectors: Vec::new(),
+                failed_selectors: vec!["accessibility_permission".to_string()],
+                error: Some("macOS Accessibility permission not granted".to_string()),
+            };
+        }
+        let Some(pid) = find_gemini_pid() else {
+            return AxProbeReport {
+                ok: false,
+                gemini_version: version,
+                tested_version,
+                version_drift,
+                selectors: Vec::new(),
+                failed_selectors: vec!["gemini_process".to_string()],
+                error: Some("Gemini.app is not running".to_string()),
+            };
+        };
+        let Some(win) = ensure_main_window(pid) else {
+            return AxProbeReport {
+                ok: false,
+                gemini_version: version,
+                tested_version,
+                version_drift,
+                selectors: vec![SelectorProbe {
+                    name: "main_window".to_string(),
+                    found: false,
+                    detail: None,
+                }],
+                failed_selectors: vec!["main_window".to_string()],
+                error: Some("Gemini.app main AXStandardWindow not found".to_string()),
+            };
+        };
+
+        let mut selectors = Vec::new();
+        let win_title = normalize_window_title(&get_str(win.as_ptr(), "AXTitle"));
+        selectors.push(SelectorProbe {
+            name: "main_window".to_string(),
+            found: true,
+            detail: Some(win_title),
+        });
+
+        let has_outline = find_element(win.as_ptr(), false, 10, |_el, r| r == "AXOutline").is_some()
+            || find_element(win.as_ptr(), false, 8, |el, r| {
+                r == "AXButton" && get_str(el, "AXIdentifier") == "sidebar_toggle"
+            })
+            .is_some();
+        selectors.push(SelectorProbe {
+            name: "sidebar_or_toggle".to_string(),
+            found: has_outline,
+            detail: None,
+        });
+
+        let has_new_chat = find_element(win.as_ptr(), false, 10, |el, r| {
+            r == "AXButton"
+                && (matches!(get_str(el, "AXDescription").trim(), "发起新对话" | "New chat" | "New Chat")
+                    || matches!(get_str(el, "AXTitle").trim(), "发起新对话" | "New chat" | "New Chat")
+                    || matches!(
+                        get_str(el, "AXIdentifier").to_ascii_lowercase().as_str(),
+                        "new-chat" | "new_chat" | "actions_bar_new_chat"
+                    ))
+        })
+        .is_some();
+        selectors.push(SelectorProbe {
+            name: "new_chat_button".to_string(),
+            found: has_new_chat,
+            detail: None,
+        });
+
+        let composer = find_composer(win.as_ptr());
+        selectors.push(SelectorProbe {
+            name: "composer_textarea".to_string(),
+            found: composer.is_some(),
+            detail: composer.as_ref().map(|el| get_str(el.as_ptr(), "AXDescription")),
+        });
+
+        let has_task_mode = find_element(win.as_ptr(), true, 12, |el, r| {
+            r == "AXButton"
+                && (get_str(el, "AXIdentifier") == "chat-input-mode-assign"
+                    || matches!(get_str(el, "AXDescription").trim(), "任务" | "Task")
+                    || matches!(get_str(el, "AXTitle").trim(), "任务" | "Task"))
+        })
+        .is_some();
+        selectors.push(SelectorProbe {
+            name: "task_mode_button".to_string(),
+            found: has_task_mode,
+            detail: None,
+        });
+
+        let has_send_or_stop = find_element(win.as_ptr(), true, 14, |el, r| {
+            r == "AXButton"
+                && (get_str(el, "AXIdentifier") == "send_button"
+                    || is_stop_button(el, r)
+                    || matches!(
+                        get_str(el, "AXDescription").trim().to_ascii_lowercase().as_str(),
+                        "提交" | "发送" | "submit" | "send" | "send message"
+                    ))
+        })
+        .is_some();
+        selectors.push(SelectorProbe {
+            name: "send_or_stop_button".to_string(),
+            found: has_send_or_stop,
+            detail: None,
+        });
+
+        // Required selectors: main_window + composer_textarea + sidebar_or_toggle
+        let failed: Vec<String> = selectors
+            .iter()
+            .filter(|s| !s.found && matches!(s.name.as_str(), "main_window" | "composer_textarea" | "sidebar_or_toggle"))
+            .map(|s| s.name.clone())
+            .collect();
+
+        AxProbeReport {
+            ok: failed.is_empty(),
+            gemini_version: version,
+            tested_version,
+            version_drift,
+            selectors,
+            failed_selectors: failed,
+            error: None,
+        }
+    }
+
     pub struct LocalMacBackend {
         turn_lock: Mutex<()>,
     }
@@ -989,6 +1125,12 @@ mod imp {
                 (true, "ok", "Gemini.app native AX bridge is ready.", None)
             };
 
+            let tested_version = CompatBaseline::embedded().tested_gemini_version;
+            let version_drift = version
+                .as_deref()
+                .map(|v| !tested_version.is_empty() && v != tested_version)
+                .unwrap_or(false);
+
             Ok(HealthReport {
                 ready,
                 mode: "local".to_string(),
@@ -996,6 +1138,8 @@ mod imp {
                 ax_trusted,
                 gemini_running,
                 gemini_version: version,
+                tested_version,
+                version_drift,
                 window_title,
                 worker_hostname: Some(hostname()),
                 worker_last_seen: Some(Utc::now().to_rfc3339()),
@@ -1201,6 +1345,18 @@ mod imp {
         Err("`dump-ax` is only supported on macOS where Gemini.app runs locally.".to_string())
     }
 
+    pub fn probe_ax_selectors() -> AxProbeReport {
+        AxProbeReport {
+            ok: false,
+            gemini_version: None,
+            tested_version: CompatBaseline::embedded().tested_gemini_version,
+            version_drift: false,
+            selectors: Vec::new(),
+            failed_selectors: vec!["unsupported_os".to_string()],
+            error: Some("`probe-ax` is only supported on macOS where Gemini.app runs locally.".to_string()),
+        }
+    }
+
     impl DesktopBackend for LocalMacBackend {
         fn backend_label(&self) -> String {
             "local (macOS only)".to_string()
@@ -1214,6 +1370,8 @@ mod imp {
                 ax_trusted: false,
                 gemini_running: false,
                 gemini_version: None,
+                tested_version: CompatBaseline::embedded().tested_gemini_version,
+                version_drift: false,
                 window_title: None,
                 worker_hostname: None,
                 worker_last_seen: None,
@@ -1239,4 +1397,4 @@ mod imp {
     }
 }
 
-pub use imp::{dump_ax_tree, LocalMacBackend};
+pub use imp::{dump_ax_tree, probe_ax_selectors, LocalMacBackend};

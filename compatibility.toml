@@ -1,0 +1,7 @@
+# Verified Google Gemini Desktop (macOS) compatibility baseline for gemini-desktop-acp.
+tested_gemini_version = "1.150.3.1601"
+tested_date = "2026-12-01"
+upstream_cask_api = "https://formulae.brew.sh/api/cask/google-gemini.json"
+upstream_cask_repo = "Homebrew/homebrew-cask"
+upstream_cask_path = "Casks/g/google-gemini.rb"
+release_notes_url = "https://gemini.google/release-notes/"

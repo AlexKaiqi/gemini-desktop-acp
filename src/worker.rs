@@ -114,6 +114,8 @@ fn publish_heartbeat(s3: &S3Client, local: &LocalMacBackend, busy: bool, active_
                 ax_trusted: h.ax_trusted,
                 gemini_running: h.gemini_running,
                 gemini_version: h.gemini_version,
+                tested_version: h.tested_version,
+                version_drift: h.version_drift,
                 window_title: h.window_title,
                 busy,
                 active_task_id,

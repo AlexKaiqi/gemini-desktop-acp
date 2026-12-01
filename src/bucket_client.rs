@@ -2,6 +2,7 @@
 //!
 //! Zero inbound ports on either machine—both sides only make outbound HTTPS calls to S3/R2.
 
+use crate::compat::CompatBaseline;
 use crate::protocol::{
     ConversationItem, DeltaCallback, DesktopBackend, DoorbellEntry, HealthReport, QueueDoorbell,
     StatusCallback, StreamSnapshot, TurnOutcome, TurnRequest, TurnStatus, WorkerHeartbeat,
@@ -84,6 +85,7 @@ impl DesktopBackend for BucketBackend {
     }
 
     fn health(&self) -> Result<HealthReport, String> {
+        let local_tested = CompatBaseline::embedded().tested_gemini_version;
         let Some(hb) = self.s3.get_json::<WorkerHeartbeat>(KEY_HEARTBEAT)? else {
             return Ok(HealthReport {
                 ready: false,
@@ -92,6 +94,8 @@ impl DesktopBackend for BucketBackend {
                 ax_trusted: false,
                 gemini_running: false,
                 gemini_version: None,
+                tested_version: local_tested,
+                version_drift: false,
                 window_title: None,
                 worker_hostname: None,
                 worker_last_seen: None,
@@ -125,6 +129,18 @@ impl DesktopBackend for BucketBackend {
             hb.message
         };
 
+        let tested_version = if hb.tested_version.is_empty() {
+            local_tested
+        } else {
+            hb.tested_version
+        };
+        let version_drift = hb.version_drift
+            || hb
+                .gemini_version
+                .as_deref()
+                .map(|v| !tested_version.is_empty() && v != tested_version)
+                .unwrap_or(false);
+
         Ok(HealthReport {
             ready,
             mode: "bucket".to_string(),
@@ -132,6 +148,8 @@ impl DesktopBackend for BucketBackend {
             ax_trusted: hb.ax_trusted,
             gemini_running: hb.gemini_running,
             gemini_version: hb.gemini_version,
+            tested_version,
+            version_drift,
             window_title: hb.window_title,
             worker_hostname: Some(hb.hostname),
             worker_last_seen: Some(hb.updated_at),
